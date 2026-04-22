@@ -1,0 +1,11 @@
+{
+  "name": "forensic-trust-engine",
+  "private": true,
+  "packageManager": "pnpm@10.33.0",
+  "scripts": {
+    "mobile:start": "pnpm --filter @forensic-trust/mobile start",
+    "mobile:ios": "pnpm --filter @forensic-trust/mobile ios",
+    "mobile:typecheck": "pnpm --filter @forensic-trust/mobile typecheck",
+    "typecheck": "pnpm -r --if-present typecheck"
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "expo": {
+    "name": "Forensic Trust",
+    "slug": "forensic-trust",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "assetBundlePatterns": ["**/*"],
+    "ios": {
+      "supportsTablet": true,
+      "infoPlist": {
+        "NSPhotoLibraryUsageDescription": "Choose media for authenticity analysis.",
+        "NSPhotoLibraryAddUsageDescription": "Allow temporary export of selected media for upload."
+      }
+    }
+  }
+}

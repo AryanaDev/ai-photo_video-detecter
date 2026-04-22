@@ -1,0 +1,5 @@
+-- Manual verification notes:
+-- 1. Authenticate as User A and insert/select rows in each public table.
+-- 2. Authenticate as User B and confirm User A rows are not visible.
+-- 3. Upload to storage path `UserAUUID/<session-id>/file.jpg` and confirm read/write works only for User A.
+-- 4. Attempt to upload to `UserBUUID/...` as User A and confirm policy rejection.

@@ -1,0 +1,29 @@
+{
+  "layerWeights": {
+    "l1_metadata": 0.28,
+    "l2_visual": 0.18,
+    "l3_physics": 0.22,
+    "l4_provenance": 0.12,
+    "l5_audio": 0.1
+  },
+  "layerFloorOnFailure": 0.35,
+  "confidenceFloor": 0.2,
+  "confidenceModifiers": {
+    "unsupported": -0.08,
+    "not_applicable": -0.03,
+    "warning": -0.05,
+    "failed": -0.15
+  },
+  "contradictionPenalties": {
+    "low": 4,
+    "medium": 9,
+    "high": 18
+  },
+  "verdictThresholds": {
+    "real_camera_capture": 80,
+    "suspicious": 55,
+    "inconclusive": 40,
+    "replayed_from_screen": 30,
+    "manipulated": 18
+  }
+}
