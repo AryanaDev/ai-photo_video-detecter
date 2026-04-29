@@ -1,5 +1,11 @@
 #!/usr/bin/env bash
 
+runtime_repo_root() {
+  local script_dir
+  script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+  cd "$script_dir/.." && pwd
+}
+
 can_run_python() {
   local candidate="$1"
   [ -x "$candidate" ] || return 1
@@ -13,6 +19,14 @@ can_run_pnpm() {
 }
 
 resolve_python_bin() {
+  local repo_root
+  repo_root="$(runtime_repo_root)"
+  local repo_python="$repo_root/.venv/bin/python3"
+  if can_run_python "$repo_python"; then
+    printf '%s\n' "$repo_python"
+    return 0
+  fi
+
   local system_python
   system_python="$(command -v python3 2>/dev/null || true)"
   if [ -n "$system_python" ] && can_run_python "$system_python"; then

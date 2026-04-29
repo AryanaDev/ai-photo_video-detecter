@@ -11,9 +11,21 @@ import type {
 
 import { env } from "./env";
 
+type ApiAuth = {
+  accessToken: string;
+  user: {
+    id: string;
+  };
+};
+
+type UploadValue = Blob | { uri: string; name: string; type: string };
+type TimedRequestInit = RequestInit & { timeoutMs?: number };
+
 type RawSession = Record<string, any>;
 
 const terminalStatuses = new Set(["completed", "warning", "failed"]);
+const DEFAULT_REQUEST_TIMEOUT_MS = 15_000;
+const UPLOAD_REQUEST_TIMEOUT_MS = 60_000;
 
 const ensureOk = async (response: Response) => {
   if (!response.ok) {
@@ -24,15 +36,64 @@ const ensureOk = async (response: Response) => {
   return response;
 };
 
-const request = async <T>(path: string, accessToken: string, init?: RequestInit): Promise<T> => {
-  const response = await fetch(`${env.apiBaseUrl}${path}`, {
-    ...init,
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${accessToken}`,
-      ...(init?.headers ?? {}),
+const authHeaders = (auth: ApiAuth, headers?: Record<string, string>) => ({
+  ...(headers ?? {}),
+  ...(env.localDevMode
+    ? {
+        "x-dev-user-id": auth.user.id || env.localDevUserId,
+      }
+    : {
+        Authorization: `Bearer ${auth.accessToken}`,
+      }),
+});
+
+const fetchWithTimeout = async (url: string, init: RequestInit, timeoutMs: number) => {
+  if (typeof AbortController === "undefined") {
+    return fetch(url, init);
+  }
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), timeoutMs);
+
+  try {
+    return await fetch(url, {
+      ...init,
+      signal: controller.signal,
+    });
+  } catch (error) {
+    if (controller.signal.aborted) {
+      throw new Error(
+        `Timed out after ${Math.round(timeoutMs / 1000)}s reaching ${url}. ` +
+          `Check that the backend is running and EXPO_PUBLIC_API_BASE_URL (${env.apiBaseUrl}) is correct.`
+      );
+    }
+
+    if (error instanceof Error) {
+      throw new Error(
+        `Unable to reach ${url}: ${error.message}. ` +
+          `Check that the backend is running and EXPO_PUBLIC_API_BASE_URL (${env.apiBaseUrl}) is correct.`
+      );
+    }
+
+    throw error;
+  } finally {
+    clearTimeout(timeout);
+  }
+};
+
+const request = async <T>(path: string, auth: ApiAuth, init?: TimedRequestInit): Promise<T> => {
+  const url = `${env.apiBaseUrl}${path}`;
+  const response = await fetchWithTimeout(
+    url,
+    {
+      ...init,
+      headers: authHeaders(auth, {
+        "Content-Type": "application/json",
+        ...(init?.headers as Record<string, string> | undefined),
+      }),
     },
-  });
+    init?.timeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS
+  );
 
   await ensureOk(response);
   return response.json() as Promise<T>;
@@ -43,10 +104,12 @@ const mapMediaAsset = (raw: Record<string, any>) => ({
   originalFilename: raw.original_filename,
   storageBucket: raw.storage_bucket,
   storagePath: raw.storage_path,
+  previewStoragePath: raw.preview_storage_path ?? null,
   mediaKind: raw.media_kind as MediaKind,
   mimeType: raw.mime_type,
   sizeBytes: raw.size_bytes,
   sha256: raw.sha256 ?? null,
+  extension: raw.extension ?? null,
 });
 
 const mapSession = (raw: RawSession): AnalysisSession => ({
@@ -110,12 +173,12 @@ const mapTimeline = (raw: Record<string, any>): ProcessingTimelineItem => ({
 
 export const api = {
   terminalStatuses,
-  async listSessions(accessToken: string): Promise<AnalysisSession[]> {
-    const raw = await request<Record<string, any>[]>("/sessions", accessToken);
+  async listSessions(auth: ApiAuth): Promise<AnalysisSession[]> {
+    const raw = await request<Record<string, any>[]>("/sessions", auth);
     return raw.map(mapSession);
   },
-  async getSessionResults(accessToken: string, sessionId: string): Promise<AnalysisResultsResponse> {
-    const raw = await request<Record<string, any>>(`/sessions/${sessionId}/results`, accessToken);
+  async getSessionResults(auth: ApiAuth, sessionId: string): Promise<AnalysisResultsResponse> {
+    const raw = await request<Record<string, any>>(`/sessions/${sessionId}/results`, auth);
     return {
       session: mapSession(raw.session),
       layers: (raw.layers ?? []).map(mapLayer),
@@ -124,15 +187,15 @@ export const api = {
       timeline: (raw.timeline ?? []).map(mapTimeline),
     };
   },
-  async getSessionStatus(accessToken: string, sessionId: string): Promise<SessionStatusResponse> {
-    const raw = await request<Record<string, any>>(`/sessions/${sessionId}/status`, accessToken);
+  async getSessionStatus(auth: ApiAuth, sessionId: string): Promise<SessionStatusResponse> {
+    const raw = await request<Record<string, any>>(`/sessions/${sessionId}/status`, auth);
     return {
       session: mapSession(raw.session),
       timeline: (raw.timeline ?? []).map(mapTimeline),
     };
   },
-  async createSession(accessToken: string, payload: CreateSessionRequest): Promise<AnalysisSession> {
-    const raw = await request<Record<string, any>>("/sessions", accessToken, {
+  async createSession(auth: ApiAuth, payload: CreateSessionRequest): Promise<AnalysisSession> {
+    const raw = await request<Record<string, any>>("/sessions", auth, {
       method: "POST",
       body: JSON.stringify({
         original_filename: payload.originalFilename,
@@ -145,9 +208,44 @@ export const api = {
     });
     return mapSession(raw.session);
   },
-  async startSession(accessToken: string, sessionId: string) {
-    return request<Record<string, any>>(`/sessions/${sessionId}/start`, accessToken, {
+  async startSession(auth: ApiAuth, sessionId: string) {
+    return request<Record<string, any>>(`/sessions/${sessionId}/start`, auth, {
       method: "POST",
     });
+  },
+  async uploadAndStartLocalSession(
+    auth: ApiAuth,
+    payload: {
+      fileName: string;
+      file: UploadValue;
+      mediaKind: MediaKind;
+      mimeType: string;
+    }
+  ): Promise<{ session: AnalysisSession; accepted: boolean }> {
+    const formData = new FormData();
+    formData.append("media_kind", payload.mediaKind);
+    if (typeof Blob !== "undefined" && payload.file instanceof Blob) {
+      formData.append("file", payload.file, payload.fileName);
+    } else {
+      formData.append("file", payload.file as any);
+    }
+
+    const url = `${env.apiBaseUrl}/sessions/upload`;
+    const response = await fetchWithTimeout(
+      url,
+      {
+        method: "POST",
+        headers: authHeaders(auth),
+        body: formData,
+      },
+      UPLOAD_REQUEST_TIMEOUT_MS
+    );
+
+    await ensureOk(response);
+    const raw = (await response.json()) as Record<string, any>;
+    return {
+      session: mapSession(raw.session),
+      accepted: Boolean(raw.accepted),
+    };
   },
 };

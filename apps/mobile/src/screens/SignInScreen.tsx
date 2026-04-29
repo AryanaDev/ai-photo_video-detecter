@@ -4,6 +4,7 @@ import { Alert, Pressable, StyleSheet, Text, TextInput, View } from "react-nativ
 import { Card, MutedText, Screen, SectionTitle } from "@forensic-trust/ui";
 
 import { useAuth } from "../lib/auth";
+import { env } from "../lib/env";
 import { observe } from "../lib/observability";
 
 export function SignInScreen() {
@@ -32,29 +33,43 @@ export function SignInScreen() {
       </View>
 
       <Card>
-        <SectionTitle>Account Sign In</SectionTitle>
-        <MutedText>Use a Supabase email/password account created in your project.</MutedText>
-        <TextInput
-          autoCapitalize="none"
-          autoComplete="email"
-          keyboardType="email-address"
-          placeholder="Email"
-          style={styles.input}
-          value={email}
-          onChangeText={setEmail}
-        />
-        <TextInput
-          autoCapitalize="none"
-          autoComplete="password"
-          placeholder="Password"
-          secureTextEntry
-          style={styles.input}
-          value={password}
-          onChangeText={setPassword}
-        />
+        <SectionTitle>{env.localDevMode ? "Local Test Mode" : "Account Sign In"}</SectionTitle>
+        <MutedText>
+          {env.localDevMode
+            ? "Supabase is bypassed for local iPhone testing. Continue directly into the app."
+            : "Use a Supabase email/password account created in your project."}
+        </MutedText>
+        {!env.localDevMode ? (
+          <>
+            <TextInput
+              autoCapitalize="none"
+              autoComplete="email"
+              keyboardType="email-address"
+              placeholder="Email"
+              style={styles.input}
+              value={email}
+              onChangeText={setEmail}
+            />
+            <TextInput
+              autoCapitalize="none"
+              autoComplete="password"
+              placeholder="Password"
+              secureTextEntry
+              style={styles.input}
+              value={password}
+              onChangeText={setPassword}
+            />
+          </>
+        ) : null}
         <Pressable disabled={submitting} style={styles.primaryButton} onPress={onSubmit}>
           <Text style={styles.primaryButtonText}>
-            {submitting ? "Signing In..." : "Sign In"}
+            {submitting
+              ? env.localDevMode
+                ? "Opening..."
+                : "Signing In..."
+              : env.localDevMode
+              ? "Enter Local Test Mode"
+              : "Sign In"}
           </Text>
         </Pressable>
       </Card>

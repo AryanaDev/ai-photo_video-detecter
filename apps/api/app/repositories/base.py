@@ -7,6 +7,7 @@ from app.models.domain import (
     CurrentUser,
     EvidenceRecord,
     LayerExecutionResult,
+    MediaAssetRecord,
     ResultsBundle,
     SessionAggregate,
     TimelineRecord,
@@ -34,6 +35,60 @@ class AnalysisRepository(ABC):
         raise NotImplementedError
 
     @abstractmethod
+    async def get_media_asset(self, user: CurrentUser, media_asset_id: str) -> MediaAssetRecord:
+        raise NotImplementedError
+
+    @abstractmethod
+    async def get_media_asset_by_sha256(
+        self, user: CurrentUser, sha256: str
+    ) -> MediaAssetRecord | None:
+        raise NotImplementedError
+
+    @abstractmethod
+    async def create_or_reuse_media_asset(
+        self,
+        user: CurrentUser,
+        *,
+        original_filename: str,
+        storage_bucket: str,
+        storage_path: str,
+        preview_storage_path: str | None,
+        media_kind: str,
+        mime_type: str,
+        size_bytes: int,
+        sha256: str,
+        extension: str,
+    ) -> MediaAssetRecord:
+        raise NotImplementedError
+
+    @abstractmethod
+    async def get_cached_final_report(
+        self,
+        user: CurrentUser,
+        media_asset_id: str,
+        model_version: str,
+    ) -> SessionAggregate | None:
+        raise NotImplementedError
+
+    @abstractmethod
+    async def get_in_flight_report(
+        self,
+        user: CurrentUser,
+        media_asset_id: str,
+        model_version: str,
+    ) -> SessionAggregate | None:
+        raise NotImplementedError
+
+    @abstractmethod
+    async def create_pending_report(
+        self,
+        user: CurrentUser,
+        media_asset_id: str,
+        model_version: str,
+    ) -> SessionAggregate:
+        raise NotImplementedError
+
+    @abstractmethod
     async def update_session_state(
         self,
         session_id: str,
@@ -46,6 +101,7 @@ class AnalysisRepository(ABC):
         started: bool | None = None,
         completed: bool | None = None,
         last_error: str | None = None,
+        report_json: dict | None = None,
         reset_decision: bool = False,
     ) -> SessionAggregate:
         raise NotImplementedError

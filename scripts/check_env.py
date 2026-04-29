@@ -21,6 +21,10 @@ def _print(message: str, quiet: bool) -> None:
         print(message)
 
 
+def _is_truthy(value: str | None) -> bool:
+    return value is not None and value.strip().lower() in {"1", "true", "yes", "on"}
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Validate local testing env for backend + Expo + iPhone.")
     parser.add_argument(
@@ -68,6 +72,7 @@ def main() -> None:
     mobile_supabase_url = mobile_env.get("EXPO_PUBLIC_SUPABASE_URL")
     mobile_supabase_anon = mobile_env.get("EXPO_PUBLIC_SUPABASE_ANON_KEY")
     mobile_api_base_url = mobile_env.get("EXPO_PUBLIC_API_BASE_URL")
+    mobile_local_dev_mode = _is_truthy(mobile_env.get("EXPO_PUBLIC_LOCAL_DEV_MODE"))
 
     backend_supabase_ready = (
         is_configured_value(api_supabase_url)
@@ -80,15 +85,21 @@ def main() -> None:
     mobile_api_url_ready = mobile_api_base_url == expected_mobile_api_base_url
 
     backend_mode = "supabase" if backend_supabase_ready else "in-memory"
+    mobile_mode = "local-dev" if mobile_local_dev_mode else "supabase"
     backend_ready = fixtures_ready
     phone_ready = (
         fixtures_ready
-        and backend_supabase_ready
-        and mobile_supabase_ready
         and (
-            mobile_supabase_url is None
-            or api_supabase_url is None
-            or mobile_supabase_url == api_supabase_url
+            mobile_local_dev_mode
+            or (
+                backend_supabase_ready
+                and mobile_supabase_ready
+                and (
+                    mobile_supabase_url is None
+                    or api_supabase_url is None
+                    or mobile_supabase_url == api_supabase_url
+                )
+            )
         )
     )
 
@@ -111,15 +122,17 @@ def main() -> None:
             backend_health["detail"] = str(exc)
 
     missing_for_phone: list[str] = []
-    if not mobile_supabase_ready:
+    if not mobile_local_dev_mode and not mobile_supabase_ready:
         missing_for_phone.append(
             "Fill EXPO_PUBLIC_SUPABASE_URL and EXPO_PUBLIC_SUPABASE_ANON_KEY in apps/mobile/.env."
         )
-    if not backend_supabase_ready:
+    if not mobile_local_dev_mode and not backend_supabase_ready:
         missing_for_phone.append(
             "Fill SUPABASE_URL, SUPABASE_ANON_KEY, and SUPABASE_SERVICE_ROLE_KEY in apps/api/.env."
         )
     if (
+        not mobile_local_dev_mode
+        and
         is_configured_value(mobile_supabase_url)
         and is_configured_value(api_supabase_url)
         and mobile_supabase_url != api_supabase_url
@@ -149,6 +162,8 @@ def main() -> None:
             "ready": backend_ready,
         },
         "mobile": {
+            "mode": mobile_mode,
+            "local_dev_mode": mobile_local_dev_mode,
             "supabase_ready": mobile_supabase_ready,
             "api_base_url": mobile_api_base_url,
             "api_base_url_matches_detected_lan": mobile_api_url_ready,
@@ -170,6 +185,7 @@ def main() -> None:
         _print(f"- Detected LAN IP: {lan_ip}", args.quiet)
         _print(f"- Expected mobile API base URL: {expected_mobile_api_base_url}", args.quiet)
         _print(f"- Backend mode if started now: {backend_mode}", args.quiet)
+        _print(f"- Mobile mode if started now: {mobile_mode}", args.quiet)
         _print(f"- Backend ready: {'yes' if backend_ready else 'no'}", args.quiet)
         _print(f"- Phone testing ready: {'yes' if phone_ready else 'no'}", args.quiet)
         if args.check_backend:
@@ -186,6 +202,8 @@ def main() -> None:
             _print("Missing for full iPhone upload testing:", args.quiet)
             for item in missing_for_phone:
                 _print(f"  - {item}", args.quiet)
+        elif mobile_local_dev_mode:
+            _print("- Local dev mode is enabled: iPhone testing will use direct backend upload.", args.quiet)
         else:
             _print("- Mobile and backend Supabase configuration look ready for iPhone testing.", args.quiet)
 

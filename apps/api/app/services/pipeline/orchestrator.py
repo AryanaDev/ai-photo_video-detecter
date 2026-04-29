@@ -147,6 +147,7 @@ class AnalysisOrchestrator:
             )
             trust_score = int(scoring_layer.details["trust_score"])
             verdict_label = str(scoring_layer.details["verdict_label"])
+            report_json = scoring_layer.details.get("report_json")
             await self.repository.update_session_state(
                 session_id,
                 status=final_status,
@@ -155,6 +156,7 @@ class AnalysisOrchestrator:
                 trust_score=trust_score,
                 summary=scoring_layer.summary,
                 completed=True,
+                report_json=report_json if isinstance(report_json, dict) else None,
             )
             await self.repository.add_timeline_event(
                 session_id,

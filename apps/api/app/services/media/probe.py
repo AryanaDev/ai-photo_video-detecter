@@ -23,6 +23,10 @@ def find_ffmpeg_executable() -> str | None:
         return None
 
 
+def find_ffprobe_executable() -> str | None:
+    return shutil.which("ffprobe")
+
+
 def try_exiftool(path: Path) -> dict[str, Any] | None:
     exiftool = shutil.which("exiftool")
     if not exiftool:
@@ -74,6 +78,83 @@ def _probe_video_with_cv2(path: Path) -> dict[str, Any]:
         capture.release()
 
 
+def _parse_fraction(value: str | None) -> float | None:
+    if not value:
+        return None
+    if "/" not in value:
+        try:
+            return float(value)
+        except ValueError:
+            return None
+    numerator, denominator = value.split("/", 1)
+    try:
+        denominator_value = float(denominator)
+        if denominator_value == 0:
+            return None
+        return float(numerator) / denominator_value
+    except ValueError:
+        return None
+
+
+def probe_with_ffprobe(path: Path) -> dict[str, Any] | None:
+    ffprobe = find_ffprobe_executable()
+    if not ffprobe:
+        return None
+
+    process = subprocess.run(
+        [
+            ffprobe,
+            "-v",
+            "error",
+            "-show_streams",
+            "-show_format",
+            "-of",
+            "json",
+            str(path),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if process.returncode != 0 or not process.stdout.strip():
+        return None
+
+    try:
+        payload = json.loads(process.stdout)
+    except json.JSONDecodeError:
+        return None
+
+    format_info = payload.get("format") or {}
+    streams = payload.get("streams") or []
+    video_stream = next((item for item in streams if item.get("codec_type") == "video"), None)
+    audio_stream = next((item for item in streams if item.get("codec_type") == "audio"), None)
+
+    return {
+        "container_format": format_info.get("format_name"),
+        "duration_seconds": float(format_info["duration"]) if format_info.get("duration") else None,
+        "bitrate_kbps": round(float(format_info["bit_rate"]) / 1000, 3)
+        if format_info.get("bit_rate")
+        else None,
+        "video_codec": video_stream.get("codec_name") if video_stream else None,
+        "audio_codec": audio_stream.get("codec_name") if audio_stream else None,
+        "frame_rate": _parse_fraction(
+            str(video_stream.get("avg_frame_rate") or video_stream.get("r_frame_rate") or "")
+        )
+        if video_stream
+        else None,
+        "encoder": (format_info.get("tags") or {}).get("encoder"),
+        "audio_sample_rate": int(audio_stream["sample_rate"])
+        if audio_stream and str(audio_stream.get("sample_rate") or "").isdigit()
+        else None,
+        "audio_channels": int(audio_stream["channels"])
+        if audio_stream and str(audio_stream.get("channels") or "").isdigit()
+        else None,
+        "has_audio": audio_stream is not None,
+        "has_video": video_stream is not None,
+        "probe_tool": "ffprobe",
+    }
+
+
 def probe_with_ffmpeg(path: Path) -> dict[str, Any] | None:
     ffmpeg = find_ffmpeg_executable()
     if not ffmpeg:
@@ -117,33 +198,50 @@ def probe_media(path: Path, media_kind: MediaKind) -> dict[str, Any]:
         "file_size_bytes": file_stats.st_size,
         "modified_at": file_stats.st_mtime,
         "probe_source": [],
+        "probe_warnings": [],
     }
 
     if media_kind == MediaKind.IMAGE:
-        with Image.open(path) as image:
-            base.update(
-                {
-                    "format": image.format,
-                    "width": image.width,
-                    "height": image.height,
-                    "mode": image.mode,
-                }
+        pillow_exif: dict[str, Any] = {}
+        try:
+            with Image.open(path) as image:
+                base.update(
+                    {
+                        "format": image.format,
+                        "width": image.width,
+                        "height": image.height,
+                        "mode": image.mode,
+                        "png_text_chunks": sorted(image.text.keys()) if hasattr(image, "text") else [],
+                    }
+                )
+            pillow_exif = _extract_image_exif(path)
+            if pillow_exif:
+                base["probe_source"].append("pillow-exif")
+        except OSError as exc:
+            base["probe_warnings"].append(
+                f"Built-in image decoding could not read this file format completely: {exc}"
             )
-        pillow_exif = _extract_image_exif(path)
-        if pillow_exif:
-            base["probe_source"].append("pillow-exif")
         exiftool_exif = try_exiftool(path)
         if exiftool_exif:
             base["probe_source"].append("exiftool")
+        else:
+            base["probe_warnings"].append("exiftool unavailable; using built-in metadata probing only.")
         base["exif"] = exiftool_exif or pillow_exif
         return base
 
     cv2_probe = _probe_video_with_cv2(path)
+    ffprobe_data = probe_with_ffprobe(path)
     ffmpeg_probe = probe_with_ffmpeg(path)
     base["probe_source"].append("opencv")
+    if ffprobe_data:
+        base["probe_source"].append("ffprobe")
+    else:
+        base["probe_warnings"].append("ffprobe unavailable; using fallback video metadata probing.")
     if ffmpeg_probe:
         base["probe_source"].append("ffmpeg")
     base.update(cv2_probe)
+    if ffprobe_data:
+        base.update(ffprobe_data)
     if ffmpeg_probe:
         base.update(ffmpeg_probe)
     return base

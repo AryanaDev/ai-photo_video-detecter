@@ -54,9 +54,11 @@ class SupabaseAnalysisRepository(AnalysisRepository):
             "original_filename": payload.original_filename,
             "storage_bucket": payload.storage_bucket,
             "storage_path": payload.storage_path,
+            "preview_storage_path": None,
             "media_kind": payload.media_kind.value,
             "mime_type": payload.mime_type,
             "size_bytes": payload.size_bytes,
+            "extension": None,
         }
         media_row = await self._insert_single("media_assets", media_payload)
         session_row = await self._insert_single(
@@ -109,6 +111,143 @@ class SupabaseAnalysisRepository(AnalysisRepository):
         )
         return self._aggregate_from_rows(session_row, media_row)
 
+    async def get_media_asset(self, user: CurrentUser, media_asset_id: str) -> MediaAssetRecord:
+        media_row = await self._fetch_single(
+            self.client.table("media_assets")
+            .select("*")
+            .eq("id", media_asset_id)
+            .eq("user_id", user.id)
+        )
+        return self._media_asset_from_row(media_row)
+
+    async def get_media_asset_by_sha256(
+        self, user: CurrentUser, sha256: str
+    ) -> MediaAssetRecord | None:
+        response = await self._query_rows(
+            self.client.table("media_assets")
+            .select("*")
+            .eq("user_id", user.id)
+            .eq("sha256", sha256)
+            .limit(1)
+        )
+        if not response:
+            return None
+        return self._media_asset_from_row(response[0])
+
+    async def create_or_reuse_media_asset(
+        self,
+        user: CurrentUser,
+        *,
+        original_filename: str,
+        storage_bucket: str,
+        storage_path: str,
+        preview_storage_path: str | None,
+        media_kind: str,
+        mime_type: str,
+        size_bytes: int,
+        sha256: str,
+        extension: str,
+    ) -> MediaAssetRecord:
+        existing = await self.get_media_asset_by_sha256(user, sha256)
+        payload = {
+            "user_id": user.id,
+            "original_filename": original_filename,
+            "storage_bucket": storage_bucket,
+            "storage_path": storage_path,
+            "preview_storage_path": preview_storage_path,
+            "media_kind": media_kind,
+            "mime_type": mime_type,
+            "size_bytes": size_bytes,
+            "sha256": sha256,
+            "extension": extension,
+        }
+        if existing:
+            await self._update_rows(
+                self.client.table("media_assets").update(payload).eq("id", existing.id)
+            )
+            media_row = await self._fetch_single(
+                self.client.table("media_assets").select("*").eq("id", existing.id)
+            )
+            return self._media_asset_from_row(media_row)
+
+        media_row = await self._insert_single("media_assets", payload)
+        return self._media_asset_from_row(media_row)
+
+    async def get_cached_final_report(
+        self,
+        user: CurrentUser,
+        media_asset_id: str,
+        model_version: str,
+    ) -> SessionAggregate | None:
+        rows = await self._query_rows(
+            self.client.table("analysis_sessions")
+            .select("*")
+            .eq("user_id", user.id)
+            .eq("media_asset_id", media_asset_id)
+            .eq("model_version", model_version)
+            .in_("status", [SessionStatus.COMPLETED.value, SessionStatus.WARNING.value])
+            .order("updated_at", desc=True)
+            .limit(5)
+        )
+        rows = [row for row in rows if row.get("report_json")]
+        if not rows:
+            return None
+        media_row = await self._fetch_single(
+            self.client.table("media_assets").select("*").eq("id", media_asset_id)
+        )
+        return self._aggregate_from_rows(rows[0], media_row)
+
+    async def get_in_flight_report(
+        self,
+        user: CurrentUser,
+        media_asset_id: str,
+        model_version: str,
+    ) -> SessionAggregate | None:
+        rows = await self._query_rows(
+            self.client.table("analysis_sessions")
+            .select("*")
+            .eq("user_id", user.id)
+            .eq("media_asset_id", media_asset_id)
+            .eq("model_version", model_version)
+            .in_(
+                "status",
+                [
+                    SessionStatus.PENDING.value,
+                    SessionStatus.READY.value,
+                    SessionStatus.RUNNING.value,
+                ],
+            )
+            .order("updated_at", desc=True)
+            .limit(1)
+        )
+        if not rows:
+            return None
+        media_row = await self._fetch_single(
+            self.client.table("media_assets").select("*").eq("id", media_asset_id)
+        )
+        return self._aggregate_from_rows(rows[0], media_row)
+
+    async def create_pending_report(
+        self,
+        user: CurrentUser,
+        media_asset_id: str,
+        model_version: str,
+    ) -> SessionAggregate:
+        session_row = await self._insert_single(
+            "analysis_sessions",
+            {
+                "user_id": user.id,
+                "media_asset_id": media_asset_id,
+                "status": SessionStatus.PENDING.value,
+                "progress_percent": 0,
+                "model_version": model_version,
+            },
+        )
+        media_row = await self._fetch_single(
+            self.client.table("media_assets").select("*").eq("id", media_asset_id)
+        )
+        return self._aggregate_from_rows(session_row, media_row)
+
     async def update_session_state(
         self,
         session_id: str,
@@ -121,6 +260,7 @@ class SupabaseAnalysisRepository(AnalysisRepository):
         started: bool | None = None,
         completed: bool | None = None,
         last_error: str | None = None,
+        report_json: dict | None = None,
         reset_decision: bool = False,
     ) -> SessionAggregate:
         patch: dict[str, Any] = {}
@@ -140,12 +280,15 @@ class SupabaseAnalysisRepository(AnalysisRepository):
             patch["completed_at"] = datetime.utcnow().isoformat()
         if last_error is not None:
             patch["last_error"] = last_error
+        if report_json is not None:
+            patch["report_json"] = report_json
         if reset_decision:
             patch["verdict_label"] = None
             patch["trust_score"] = None
             patch["summary"] = None
             patch["completed_at"] = None
             patch["last_error"] = None
+            patch["report_json"] = None
         await self._update_rows(
             self.client.table("analysis_sessions").update(patch).eq("id", session_id)
         )
@@ -361,6 +504,8 @@ class SupabaseAnalysisRepository(AnalysisRepository):
             last_error=row.get("last_error"),
             created_at=isoparse(row["created_at"]),
             updated_at=isoparse(row["updated_at"]),
+            model_version=row.get("model_version"),
+            report_json=row.get("report_json"),
         )
 
     def _media_asset_from_row(self, row: dict[str, Any]) -> MediaAssetRecord:
@@ -378,6 +523,8 @@ class SupabaseAnalysisRepository(AnalysisRepository):
             sha256=row.get("sha256"),
             created_at=isoparse(row["created_at"]),
             updated_at=isoparse(row["updated_at"]),
+            preview_storage_path=row.get("preview_storage_path"),
+            extension=row.get("extension"),
         )
 
     def _layer_result_from_row(self, row: dict[str, Any]) -> LayerResultRecord:

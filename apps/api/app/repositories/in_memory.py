@@ -11,6 +11,7 @@ from app.models.domain import (
     EvidenceRecord,
     LayerExecutionResult,
     LayerResultRecord,
+    MediaKind,
     MediaAssetRecord,
     ResultsBundle,
     SessionAggregate,
@@ -46,10 +47,12 @@ class InMemoryAnalysisRepository(AnalysisRepository):
             "original_filename": payload.original_filename,
             "storage_bucket": payload.storage_bucket,
             "storage_path": payload.storage_path,
+            "preview_storage_path": None,
             "media_kind": payload.media_kind,
             "mime_type": payload.mime_type,
             "size_bytes": payload.size_bytes,
             "sha256": None,
+            "extension": None,
             "created_at": now,
             "updated_at": now,
         }
@@ -65,6 +68,8 @@ class InMemoryAnalysisRepository(AnalysisRepository):
             "started_at": None,
             "completed_at": None,
             "last_error": None,
+            "model_version": None,
+            "report_json": None,
             "created_at": now,
             "updated_at": now,
         }
@@ -91,6 +96,142 @@ class InMemoryAnalysisRepository(AnalysisRepository):
     async def get_session_for_processing(self, session_id: str) -> SessionAggregate:
         return self._aggregate(session_id)
 
+    async def get_media_asset(self, user: CurrentUser, media_asset_id: str) -> MediaAssetRecord:
+        asset = self.media_assets.get(media_asset_id)
+        if not asset or asset["user_id"] != user.id:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Media asset not found")
+        return MediaAssetRecord(**deepcopy(asset))
+
+    async def get_media_asset_by_sha256(
+        self, user: CurrentUser, sha256: str
+    ) -> MediaAssetRecord | None:
+        for asset in self.media_assets.values():
+            if asset["user_id"] == user.id and asset.get("sha256") == sha256:
+                return MediaAssetRecord(**deepcopy(asset))
+        return None
+
+    async def create_or_reuse_media_asset(
+        self,
+        user: CurrentUser,
+        *,
+        original_filename: str,
+        storage_bucket: str,
+        storage_path: str,
+        preview_storage_path: str | None,
+        media_kind: str,
+        mime_type: str,
+        size_bytes: int,
+        sha256: str,
+        extension: str,
+    ) -> MediaAssetRecord:
+        existing = await self.get_media_asset_by_sha256(user, sha256)
+        now = utc_now()
+        if existing:
+            current = self.media_assets[existing.id]
+            current.update(
+                {
+                    "original_filename": original_filename,
+                    "storage_bucket": storage_bucket,
+                    "storage_path": storage_path,
+                    "preview_storage_path": preview_storage_path,
+                    "media_kind": MediaKind(media_kind),
+                    "mime_type": mime_type,
+                    "size_bytes": size_bytes,
+                    "sha256": sha256,
+                    "extension": extension,
+                    "updated_at": now,
+                }
+            )
+            return MediaAssetRecord(**deepcopy(current))
+
+        media_asset_id = str(uuid4())
+        self.media_assets[media_asset_id] = {
+            "id": media_asset_id,
+            "user_id": user.id,
+            "original_filename": original_filename,
+            "storage_bucket": storage_bucket,
+            "storage_path": storage_path,
+            "preview_storage_path": preview_storage_path,
+            "media_kind": MediaKind(media_kind),
+            "mime_type": mime_type,
+            "size_bytes": size_bytes,
+            "sha256": sha256,
+            "extension": extension,
+            "created_at": now,
+            "updated_at": now,
+        }
+        return MediaAssetRecord(**deepcopy(self.media_assets[media_asset_id]))
+
+    async def get_cached_final_report(
+        self,
+        user: CurrentUser,
+        media_asset_id: str,
+        model_version: str,
+    ) -> SessionAggregate | None:
+        candidates = [
+            session
+            for session in self.sessions.values()
+            if session["user_id"] == user.id
+            and session["media_asset_id"] == media_asset_id
+            and session.get("model_version") == model_version
+            and session["status"] in {SessionStatus.COMPLETED, SessionStatus.WARNING}
+            and session.get("report_json")
+        ]
+        if not candidates:
+            return None
+        latest = max(candidates, key=lambda item: item["updated_at"])
+        return self._aggregate(latest["id"])
+
+    async def get_in_flight_report(
+        self,
+        user: CurrentUser,
+        media_asset_id: str,
+        model_version: str,
+    ) -> SessionAggregate | None:
+        candidates = [
+            session
+            for session in self.sessions.values()
+            if session["user_id"] == user.id
+            and session["media_asset_id"] == media_asset_id
+            and session.get("model_version") == model_version
+            and session["status"] in {SessionStatus.PENDING, SessionStatus.READY, SessionStatus.RUNNING}
+        ]
+        if not candidates:
+            return None
+        latest = max(candidates, key=lambda item: item["updated_at"])
+        return self._aggregate(latest["id"])
+
+    async def create_pending_report(
+        self,
+        user: CurrentUser,
+        media_asset_id: str,
+        model_version: str,
+    ) -> SessionAggregate:
+        now = utc_now()
+        session_id = str(uuid4())
+        self.sessions[session_id] = {
+            "id": session_id,
+            "user_id": user.id,
+            "media_asset_id": media_asset_id,
+            "status": SessionStatus.PENDING,
+            "verdict_label": None,
+            "trust_score": None,
+            "summary": None,
+            "progress_percent": 0,
+            "started_at": None,
+            "completed_at": None,
+            "last_error": None,
+            "model_version": model_version,
+            "report_json": None,
+            "created_at": now,
+            "updated_at": now,
+        }
+        self.layer_results[session_id] = {}
+        self.evidence_items[session_id] = []
+        self.contradiction_items[session_id] = []
+        self.timeline[session_id] = []
+        return self._aggregate(session_id)
+
     async def update_session_state(
         self,
         session_id: str,
@@ -103,6 +244,7 @@ class InMemoryAnalysisRepository(AnalysisRepository):
         started: bool | None = None,
         completed: bool | None = None,
         last_error: str | None = None,
+        report_json: dict | None = None,
         reset_decision: bool = False,
     ) -> SessionAggregate:
         current = self.sessions.get(session_id)
@@ -125,12 +267,15 @@ class InMemoryAnalysisRepository(AnalysisRepository):
             current["completed_at"] = now
         if last_error is not None:
             current["last_error"] = last_error
+        if report_json is not None:
+            current["report_json"] = deepcopy(report_json)
         if reset_decision:
             current["verdict_label"] = None
             current["trust_score"] = None
             current["summary"] = None
             current["completed_at"] = None
             current["last_error"] = None
+            current["report_json"] = None
         current["updated_at"] = now
         return self._aggregate(session_id)
 

@@ -1,29 +1,32 @@
 {
   "layerWeights": {
-    "l1_metadata": 0.28,
-    "l2_visual": 0.18,
+    "l1_metadata": 0.24,
+    "l2_visual": 0.28,
     "l3_physics": 0.22,
-    "l4_provenance": 0.12,
-    "l5_audio": 0.1
+    "l4_provenance": 0.08,
+    "l5_audio": 0.08
   },
   "layerFloorOnFailure": 0.35,
   "confidenceFloor": 0.2,
   "confidenceModifiers": {
     "unsupported": -0.08,
     "not_applicable": -0.03,
-    "warning": -0.05,
-    "failed": -0.15
+    "warning": -0.04,
+    "failed": -0.18
   },
   "contradictionPenalties": {
-    "low": 4,
-    "medium": 9,
-    "high": 18
+    "low": 3,
+    "medium": 7,
+    "high": 14
   },
-  "verdictThresholds": {
-    "real_camera_capture": 80,
-    "suspicious": 55,
-    "inconclusive": 40,
-    "replayed_from_screen": 30,
-    "manipulated": 18
+  "categoryThresholds": {
+    "likely_real": 0.62,
+    "likely_ai": 0.64,
+    "manipulated": 0.58,
+    "replayed_screen": 0.62,
+    "suspicious": 0.54,
+    "minimumMargin": 0.07,
+    "inconclusiveCoverageFloor": 0.42,
+    "inconclusiveTopScoreCeiling": 0.56
   }
 }

@@ -14,19 +14,28 @@ from app.services.pipeline.types import PipelineContext
 
 def run_audio_layer(context: PipelineContext) -> LayerExecutionResult:
     if context.validation.media_kind.value == "image":
+        warning = "Audio/timeline analysis not applicable to images"
         return LayerExecutionResult(
             layer_key=LayerKey.L5_AUDIO,
             status=LayerStatus.NOT_APPLICABLE,
-            summary="Audio analysis is not applicable to still images.",
+            summary=warning,
             score_signal=0.5,
             confidence=0.0,
-            details={"status": "not_applicable"},
+            warnings=[warning],
+            details={"status": "not_applicable", "warning": warning},
         )
 
     analysis = analyze_audio_continuity(context.local_media_path, context.workdir)
     status_value = analysis.get("status", "completed")
     continuity_risk = float(analysis.get("continuity_risk", 0.5))
     warnings = [analysis["warning"]] if analysis.get("warning") else []
+    metadata = context.shared.get("metadata_probe") or {}
+    visual_metrics = context.shared.get("visual_metrics") or {}
+    duration_seconds = analysis.get("duration_seconds") or metadata.get("duration_seconds")
+    frame_rate = metadata.get("frame_rate") or metadata.get("fps")
+    audio_presence = bool(metadata.get("has_audio", status_value != "not_applicable"))
+    temporal_flicker_hint = float(visual_metrics.get("temporal_inconsistency_score", 0.0) or 0.0)
+    motion_inconsistency_hint = temporal_flicker_hint
     evidence_items: list[LayerEvidence] = []
 
     if continuity_risk >= 0.65:
@@ -72,15 +81,16 @@ def run_audio_layer(context: PipelineContext) -> LayerExecutionResult:
         evidence_items=evidence_items,
         details={
             **analysis,
-            "hooks": {
-                "synthetic_voice": {
-                    "status": "placeholder",
-                    "message": "Reserved for synthetic voice classifier integration.",
-                },
-                "lip_sync": {
-                    "status": "placeholder",
-                    "message": "Reserved for audiovisual alignment checks.",
-                },
-            },
+            "frame_rate": frame_rate,
+            "duration_seconds": duration_seconds,
+            "audio_presence": audio_presence,
+            "temporal_flicker_hint": round(temporal_flicker_hint, 4),
+            "motion_inconsistency_hint": round(motion_inconsistency_hint, 4),
+            "identity_drift_hint": "unavailable",
+            "splice_point_hint": round(float(analysis.get("splice_risk", continuity_risk)), 4),
+            "room_tone_continuity_hint": round(1.0 - float(analysis.get("room_tone_score", 0.0)), 4)
+            if status_value == "completed"
+            else None,
+            "lip_sync_hint": "unavailable",
         },
     )

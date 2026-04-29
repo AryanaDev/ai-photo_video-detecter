@@ -13,12 +13,11 @@ type Props = NativeStackScreenProps<RootStackParamList, "History">;
 
 export function HistoryScreen({ navigation }: Props) {
   const { session } = useAuth();
-  const accessToken = session?.access_token ?? "";
 
   const historyQuery = useQuery({
-    queryKey: ["sessions", accessToken, "history"],
-    queryFn: () => api.listSessions(accessToken),
-    enabled: Boolean(accessToken),
+    queryKey: ["sessions", session?.user.id, "history"],
+    queryFn: () => api.listSessions(session!),
+    enabled: Boolean(session),
   });
 
   return (

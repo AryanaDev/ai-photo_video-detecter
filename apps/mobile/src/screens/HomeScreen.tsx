@@ -13,12 +13,11 @@ type Props = NativeStackScreenProps<RootStackParamList, "Home">;
 
 export function HomeScreen({ navigation }: Props) {
   const { session, signOut } = useAuth();
-  const accessToken = session?.access_token ?? "";
 
   const sessionsQuery = useQuery({
-    queryKey: ["sessions", accessToken],
-    queryFn: () => api.listSessions(accessToken),
-    enabled: Boolean(accessToken),
+    queryKey: ["sessions", session?.user.id],
+    queryFn: () => api.listSessions(session!),
+    enabled: Boolean(session),
   });
 
   return (

@@ -32,10 +32,12 @@ def serialize_session(aggregate: SessionAggregate) -> SessionResponse:
             original_filename=aggregate.media_asset.original_filename,
             storage_bucket=aggregate.media_asset.storage_bucket,
             storage_path=aggregate.media_asset.storage_path,
+            preview_storage_path=aggregate.media_asset.preview_storage_path,
             media_kind=aggregate.media_asset.media_kind,
             mime_type=aggregate.media_asset.mime_type,
             size_bytes=aggregate.media_asset.size_bytes,
             sha256=aggregate.media_asset.sha256,
+            extension=aggregate.media_asset.extension,
         ),
     )
 

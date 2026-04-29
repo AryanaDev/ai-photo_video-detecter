@@ -44,12 +44,26 @@ class SessionStatus(str, Enum):
 
 
 class VerdictLabel(str, Enum):
-    REAL_CAMERA_CAPTURE = "real_camera_capture"
-    AI_GENERATED = "ai_generated"
+    LIKELY_REAL = "likely_real"
+    REAL_CAMERA_CAPTURE = "likely_real"
+    LIKELY_AI = "likely_ai"
+    AI_GENERATED = "likely_ai"
     MANIPULATED = "manipulated"
-    REPLAYED_FROM_SCREEN = "replayed_from_screen"
+    REPLAYED_SCREEN = "replayed_screen"
+    REPLAYED_FROM_SCREEN = "replayed_screen"
     SUSPICIOUS = "suspicious"
     INCONCLUSIVE = "inconclusive"
+
+    @classmethod
+    def _missing_(cls, value: object) -> VerdictLabel | None:
+        if not isinstance(value, str):
+            return None
+        legacy = {
+            "real_camera_capture": cls.LIKELY_REAL,
+            "ai_generated": cls.LIKELY_AI,
+            "replayed_from_screen": cls.REPLAYED_SCREEN,
+        }
+        return legacy.get(value)
 
 
 class Severity(str, Enum):
@@ -91,6 +105,8 @@ class MediaAssetRecord:
     sha256: str | None
     created_at: datetime
     updated_at: datetime
+    preview_storage_path: str | None = None
+    extension: str | None = None
 
 
 @dataclass(slots=True)
@@ -108,6 +124,8 @@ class SessionRecord:
     last_error: str | None
     created_at: datetime
     updated_at: datetime
+    model_version: str | None = None
+    report_json: dict[str, Any] | None = None
 
 
 @dataclass(slots=True)
@@ -223,3 +241,4 @@ class FileValidationResult:
     extension: str
     size_bytes: int
     sha256: str
+    warnings: list[str] = field(default_factory=list)

@@ -1,15 +1,15 @@
 from __future__ import annotations
 
 import hashlib
-import mimetypes
 import shutil
 import tempfile
 from pathlib import Path
 
-import cv2
-from PIL import Image, UnidentifiedImageError
-
 from app.models.domain import FileValidationResult, MediaKind
+from app.services.media.file_types import (
+    UNSUPPORTED_MEDIA_MESSAGE,
+    resolve_media_type,
+)
 
 
 class MediaValidationError(RuntimeError):
@@ -34,27 +34,66 @@ def sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
-def detect_media_kind(path: Path) -> tuple[MediaKind, str]:
-    guessed_mime = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
-    try:
-        with Image.open(path) as image:
-            image.verify()
-        return MediaKind.IMAGE, guessed_mime if guessed_mime.startswith("image/") else "image/jpeg"
-    except (UnidentifiedImageError, OSError):
-        pass
+JPEG_SIGNATURE = b"\xFF\xD8\xFF"
+PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+WEBP_SIGNATURE = (b"RIFF", b"WEBP")
+WEBM_SIGNATURE = b"\x1A\x45\xDF\xA3"
+ISO_BMFF_BRANDS = {
+    b"isom",
+    b"iso2",
+    b"mp41",
+    b"mp42",
+    b"avc1",
+    b"qt  ",
+    b"heic",
+    b"heix",
+    b"hevc",
+    b"hevx",
+    b"heim",
+    b"heis",
+    b"mif1",
+    b"msf1",
+}
 
-    capture = cv2.VideoCapture(str(path))
-    try:
-        if capture.isOpened():
-            ok, _ = capture.read()
-            if ok:
-                return MediaKind.VIDEO, guessed_mime if guessed_mime.startswith(
-                    "video/"
-                ) else "video/mp4"
-    finally:
-        capture.release()
 
-    raise MediaValidationError("File is neither a decodable image nor a readable video")
+def _has_iso_bmff_brand(header: bytes, brands: set[bytes]) -> bool:
+    if len(header) < 12 or header[4:8] != b"ftyp":
+        return False
+    major_brand = header[8:12]
+    if major_brand in brands:
+        return True
+    compatible = {
+        header[index : index + 4]
+        for index in range(16, min(len(header), 64), 4)
+        if header[index : index + 4]
+    }
+    return bool(compatible & brands)
+
+
+def _is_supported_binary_signature(path: Path, media_kind: MediaKind, extension: str) -> bool:
+    with path.open("rb") as handle:
+        header = handle.read(64)
+    if media_kind == MediaKind.IMAGE:
+        if extension in {"jpg", "jpeg"}:
+            return header.startswith(JPEG_SIGNATURE)
+        if extension == "png":
+            return header.startswith(PNG_SIGNATURE)
+        if extension == "webp":
+            return header.startswith(WEBP_SIGNATURE[0]) and header[8:12] == WEBP_SIGNATURE[1]
+        if extension in {"heic", "heif"}:
+            return _has_iso_bmff_brand(
+                header,
+                {b"heic", b"heix", b"hevc", b"hevx", b"heim", b"heis", b"mif1", b"msf1"},
+            )
+        return False
+
+    if extension == "webm":
+        return header.startswith(WEBM_SIGNATURE) and b"webm" in header.lower()
+    if extension == "mov":
+        return _has_iso_bmff_brand(header, {b"qt  "})
+    if extension == "mp4":
+        return _has_iso_bmff_brand(header, ISO_BMFF_BRANDS - {b"qt  "})
+    return False
 
 
 def validate_media_file(
@@ -69,23 +108,23 @@ def validate_media_file(
     if size_bytes > max_bytes:
         raise MediaValidationError(f"Uploaded file exceeds the {max_bytes} byte limit")
 
-    actual_kind, detected_mime = detect_media_kind(path)
-    if actual_kind != expected_media_kind:
-        raise MediaValidationError(
-            f"Expected media kind '{expected_media_kind.value}' but detected '{actual_kind.value}'"
+    try:
+        resolved = resolve_media_type(
+            filename=path.name,
+            declared_mime_type=declared_mime_type,
+            expected_media_kind=expected_media_kind,
         )
-    if declared_mime_type and "/" in declared_mime_type:
-        declared_top_level = declared_mime_type.split("/", 1)[0]
-        detected_top_level = detected_mime.split("/", 1)[0]
-        if declared_top_level != detected_top_level:
-            raise MediaValidationError(
-                f"Declared MIME type '{declared_mime_type}' conflicts with detected '{detected_mime}'"
-            )
+    except ValueError as exc:
+        detail = str(exc)
+        raise MediaValidationError(detail or UNSUPPORTED_MEDIA_MESSAGE) from exc
+
+    if not _is_supported_binary_signature(path, resolved.media_kind, resolved.extension):
+        raise MediaValidationError("Uploaded file bytes do not match the declared media type")
 
     return FileValidationResult(
-        media_kind=actual_kind,
-        mime_type=detected_mime,
-        extension=path.suffix.lower(),
+        media_kind=resolved.media_kind,
+        mime_type=resolved.mime_type,
+        extension=resolved.extension,
         size_bytes=size_bytes,
         sha256=sha256_file(path),
     )

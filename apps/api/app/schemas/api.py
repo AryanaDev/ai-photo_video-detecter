@@ -35,10 +35,12 @@ class MediaAssetResponse(ApiModel):
     original_filename: str
     storage_bucket: str
     storage_path: str
+    preview_storage_path: str | None = None
     media_kind: MediaKind
     mime_type: str
     size_bytes: int
     sha256: str | None
+    extension: str | None = None
 
 
 class SessionResponse(ApiModel):
@@ -58,6 +60,22 @@ class SessionResponse(ApiModel):
 
 class CreateSessionResponse(ApiModel):
     session: SessionResponse
+
+
+class UploadSessionResponse(ApiModel):
+    session: SessionResponse
+    accepted: bool
+
+
+class AnalyzeMediaRequest(ApiModel):
+    media_asset_id: str
+
+
+class AnalyzeMediaResponse(ApiModel):
+    session: SessionResponse
+    result: dict[str, Any] | None = None
+    cached: bool = False
+    in_flight: bool = False
 
 
 class EvidenceItemResponse(ApiModel):

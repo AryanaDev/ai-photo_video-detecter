@@ -26,10 +26,10 @@ export type SessionStatus =
   | "failed";
 
 export type VerdictLabel =
-  | "real_camera_capture"
-  | "ai_generated"
+  | "likely_real"
+  | "likely_ai"
   | "manipulated"
-  | "replayed_from_screen"
+  | "replayed_screen"
   | "suspicious"
   | "inconclusive";
 
@@ -82,10 +82,12 @@ export interface MediaAsset {
   originalFilename: string;
   storageBucket: string;
   storagePath: string;
+  previewStoragePath?: string | null;
   mediaKind: MediaKind;
   mimeType: string;
   sizeBytes: number;
   sha256?: string | null;
+  extension?: string | null;
 }
 
 export interface AnalysisSession {

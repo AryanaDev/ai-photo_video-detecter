@@ -13,13 +13,12 @@ type Props = NativeStackScreenProps<RootStackParamList, "AnalysisDetail">;
 
 export function AnalysisDetailScreen({ route }: Props) {
   const { session } = useAuth();
-  const accessToken = session?.access_token ?? "";
   const { sessionId } = route.params;
 
   const statusQuery = useQuery({
-    queryKey: ["session-status", sessionId, accessToken],
-    queryFn: () => api.getSessionStatus(accessToken, sessionId),
-    enabled: Boolean(accessToken),
+    queryKey: ["session-status", sessionId, session?.user.id],
+    queryFn: () => api.getSessionStatus(session!, sessionId),
+    enabled: Boolean(session),
     refetchInterval: (query) => {
       const currentStatus = query.state.data?.session.status;
       return currentStatus && api.terminalStatuses.has(currentStatus) ? false : 3_000;
@@ -27,9 +26,9 @@ export function AnalysisDetailScreen({ route }: Props) {
   });
 
   const resultsQuery = useQuery({
-    queryKey: ["session-results", sessionId, accessToken],
-    queryFn: () => api.getSessionResults(accessToken, sessionId),
-    enabled: Boolean(accessToken),
+    queryKey: ["session-results", sessionId, session?.user.id],
+    queryFn: () => api.getSessionResults(session!, sessionId),
+    enabled: Boolean(session),
     refetchInterval: (query) => {
       const currentStatus = query.state.data?.session.status ?? statusQuery.data?.session.status;
       return currentStatus && api.terminalStatuses.has(currentStatus) ? false : 3_000;

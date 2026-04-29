@@ -45,6 +45,7 @@ fi
 
 LAN_IP="$("$PYTHON_BIN" scripts/detect_lan_ip.py)"
 "$PYTHON_BIN" scripts/prepare_mobile_env.py --api-port "$API_PORT" --lan-ip "$LAN_IP"
+MOBILE_LOCAL_DEV_MODE="$(grep '^EXPO_PUBLIC_LOCAL_DEV_MODE=' apps/mobile/.env | cut -d= -f2 | tr '[:upper:]' '[:lower:]')"
 
 if [ "$BACKEND_ONLY" = "true" ]; then
   "$PYTHON_BIN" scripts/check_env.py --write-missing --mode backend --api-port "$API_PORT"
@@ -109,8 +110,13 @@ echo "Starting Expo in LAN mode..."
 echo "When the QR code appears:"
 echo "1. Open Expo Go on your iPhone."
 echo "2. Scan the QR code."
-echo "3. Sign in with your Supabase test account."
-echo "4. Upload a real photo, an AI image, or a screen recapture."
+if [ "$MOBILE_LOCAL_DEV_MODE" = "true" ]; then
+  echo "3. Enter local test mode in the app if prompted."
+  echo "4. Pick a real photo or video from the iPhone library."
+else
+  echo "3. Sign in with your Supabase test account."
+  echo "4. Upload a real photo, an AI image, or a screen recapture."
+fi
 echo
 
 EXPO_PUBLIC_API_BASE_URL="http://${LAN_IP}:${API_PORT}" ./scripts/run-mobile.sh
