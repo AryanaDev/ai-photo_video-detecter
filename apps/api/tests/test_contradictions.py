@@ -66,3 +66,30 @@ def test_detects_editor_and_audio_continuity_paths() -> None:
     assert "An editor/export path is present in metadata or provenance." in contradictions
     assert "Social-platform recompression markers weaken provenance confidence." in contradictions
     assert "Audio continuity signals suggest a timeline mismatch or splice." in contradictions
+
+
+def test_detects_visual_manipulation_with_weak_metadata_and_absent_provenance() -> None:
+    contradictions = detect_contradictions(
+        LayerResults(
+            metadata=MetadataLayerResult(
+                available=True,
+                status="completed",
+                exif_present=False,
+                metadata_authenticity_score=0.32,
+            ),
+            visual_artifacts=VisualArtifactsLayerResult(
+                available=True,
+                status="completed",
+                manipulation_visual_risk=0.56,
+            ),
+            camera_physics=CameraPhysicsLayerResult(available=True, status="completed"),
+            provenance=ProvenanceLayerResult(
+                available=True,
+                status="completed",
+                manifest_status="not_present",
+            ),
+            audio_timeline=AudioTimelineLayerResult(available=False, status="not_applicable"),
+        )
+    )
+
+    assert "Visual manipulation risk conflicts with weak metadata and absent provenance." in contradictions

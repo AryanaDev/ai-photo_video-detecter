@@ -350,19 +350,30 @@ def analyze_visual_artifacts(
     media_kind: MediaKind,
     *,
     workdir: Path | None = None,
+    frames: list[np.ndarray] | None = None,
+    force_expensive: bool = False,
 ) -> dict[str, float | int | str | list[str]]:
-    if media_kind == MediaKind.IMAGE:
-        frames = [load_image_array(path)]
-    else:
-        frames = sample_video_frames(path, max_frames=8)
+    if frames is None:
+        if media_kind == MediaKind.IMAGE:
+            frames = [load_image_array(path)]
+        else:
+            frames = sample_video_frames(path, max_frames=8)
 
     if not frames:
         return {
             "frame_count": 0,
             "analysis_status": "warning",
             "ai_artifact_risk": 0.5,
+            "visual_ai_artifact_risk": 0.5,
+            "global_ai_score": 0.5,
+            "patch_ai_score": 0.5,
+            "frequency_ai_score": 0.5,
+            "noise_synthetic_score": 0.5,
+            "model_agreement": 0.0,
             "manipulation_visual_risk": 0.5,
             "temporal_inconsistency_score": 0.0,
+            "computed_signals": [],
+            "analysis_stage": "decode_failed",
             "summary": "No frames could be decoded for visual analysis.",
         }
 
@@ -370,17 +381,17 @@ def analyze_visual_artifacts(
     sharpness_ratios: list[float] = []
     texture_repeat_scores: list[float] = []
     autocorrelation_peaks: list[float] = []
-    clone_scores: list[float] = []
     residual_noise_absence_scores: list[float] = []
     residual_noise_stds: list[float] = []
     noise_inconsistency_scores: list[float] = []
     banding_scores: list[float] = []
-    detail_inconsistency_scores: list[float] = []
+    text_presence_scores: list[float] = []
+    text_component_counts: list[int] = []
 
-    text_candidates: list[tuple[float, dict[str, Any]]] = []
-
-    for index, frame in enumerate(frames):
+    gray_frames: list[np.ndarray] = []
+    for frame in frames:
         gray = _to_gray(frame)
+        gray_frames.append(gray)
         sharpness_ratio, oversmoothing_score = _oversmoothing_score(gray)
         sharpness_ratios.append(sharpness_ratio)
         oversmoothing_scores.append(oversmoothing_score)
@@ -389,41 +400,162 @@ def analyze_visual_artifacts(
         autocorrelation_peaks.append(autocorrelation_peak)
         texture_repeat_scores.append(float(np.clip((autocorrelation_peak - 0.18) / 0.28, 0.0, 1.0)))
 
-        clone_scores.append(_clone_region_score(gray))
-
         residual_std, noise_absence, noise_inconsistency = _residual_noise_metrics(gray)
         residual_noise_stds.append(residual_std)
         residual_noise_absence_scores.append(noise_absence)
         noise_inconsistency_scores.append(noise_inconsistency)
 
         banding_scores.append(_banding_score(gray))
-        detail_inconsistency_scores.append(_detail_inconsistency_score(gray))
-
-        text_metrics = _text_distortion_metrics(frame, workdir, stem=f"frame-{index}")
-        text_candidates.append((float(text_metrics["text_presence_score"]), text_metrics))
-
-    temporal_inconsistency_score = _temporal_inconsistency_score(frames)
-    best_text_metrics = max(text_candidates, key=lambda item: item[0])[1]
-    text_distortion_risk = float(best_text_metrics["text_distortion_risk"])
+        text_component_count = _estimate_text_components(gray)
+        text_component_counts.append(text_component_count)
+        text_presence_scores.append(float(np.clip(text_component_count / 30.0, 0.0, 1.0)))
 
     oversmoothing_score = float(np.mean(oversmoothing_scores))
     texture_repeat_score = float(np.mean(texture_repeat_scores))
-    clone_region_score = float(np.mean(clone_scores))
     residual_noise_absence_score = float(np.mean(residual_noise_absence_scores))
     residual_noise_inconsistency_score = float(np.mean(noise_inconsistency_scores))
     banding_score = float(np.mean(banding_scores))
-    detail_inconsistency_score = float(np.mean(detail_inconsistency_scores))
+    text_presence_score = float(np.mean(text_presence_scores)) if text_presence_scores else 0.0
 
+    cheap_frequency_ai_score = float(
+        np.clip(
+            (oversmoothing_score * 0.42)
+            + (texture_repeat_score * 0.28)
+            + (banding_score * 0.12)
+            + (text_presence_score * 0.08)
+            + (residual_noise_absence_score * 0.1),
+            0.0,
+            1.0,
+        )
+    )
+    cheap_noise_synthetic_score = float(
+        np.clip(
+            (residual_noise_absence_score * 0.72)
+            + (oversmoothing_score * 0.16)
+            + (banding_score * 0.12),
+            0.0,
+            1.0,
+        )
+    )
+    cheap_ai_pressure = float(
+        np.clip(
+            (cheap_frequency_ai_score * 0.58)
+            + (cheap_noise_synthetic_score * 0.24)
+            + (texture_repeat_score * 0.18),
+            0.0,
+            1.0,
+        )
+    )
+    should_run_expensive = bool(
+        force_expensive
+        or media_kind == MediaKind.VIDEO
+        or cheap_ai_pressure >= 0.34
+        or 0.18 <= cheap_ai_pressure <= 0.55
+        or text_presence_score >= 0.18
+    )
+
+    clone_region_score = 0.0
+    detail_inconsistency_score = 0.0
+    text_distortion_risk = 0.0
+    best_text_metrics: dict[str, Any] = {
+        "text_component_count": int(max(text_component_counts) if text_component_counts else 0),
+        "text_presence_score": round(text_presence_score, 4),
+        "ocr_status": "not_run",
+        "ocr_word_count": 0,
+        "ocr_average_confidence": 0.0,
+    }
+    computed_signals = [
+        "diffusion_like_texture",
+        "oversmoothing",
+        "low_natural_microtexture",
+        "repeated_texture",
+        "high_frequency_weakness",
+        "unnatural_noise_distribution",
+    ]
+    analysis_stage = "cheap_only"
+
+    if should_run_expensive:
+        analysis_stage = "cheap_plus_deep"
+        clone_scores = [_clone_region_score(gray) for gray in gray_frames]
+        detail_inconsistency_scores = [_detail_inconsistency_score(gray) for gray in gray_frames]
+        clone_region_score = float(np.mean(clone_scores))
+        detail_inconsistency_score = float(np.mean(detail_inconsistency_scores))
+        text_candidates = [
+            _text_distortion_metrics(frame, workdir, stem=f"frame-{index}")
+            for index, frame in enumerate(frames)
+        ]
+        best_text_metrics = max(text_candidates, key=lambda item: float(item["text_presence_score"]))
+        text_distortion_risk = float(best_text_metrics["text_distortion_risk"])
+        computed_signals.extend(
+            [
+                "clone_like_repetition",
+                "unnatural_local_detail_consistency",
+                "edge_blending_anomalies",
+                "text_logo_distortion",
+            ]
+        )
+
+    temporal_inconsistency_score = _temporal_inconsistency_score(frames)
+    if media_kind == MediaKind.VIDEO:
+        computed_signals.append("temporal_inconsistency")
+
+    frequency_ai_score = float(
+        np.clip(
+            (oversmoothing_score * 0.4)
+            + (texture_repeat_score * 0.25)
+            + (banding_score * 0.12)
+            + (detail_inconsistency_score * 0.13)
+            + (text_distortion_risk * 0.1),
+            0.0,
+            1.0,
+        )
+    )
+    patch_ai_score = float(
+        np.clip(
+            (texture_repeat_score * 0.34)
+            + (clone_region_score * 0.28)
+            + (detail_inconsistency_score * 0.2)
+            + (text_distortion_risk * 0.1)
+            + (temporal_inconsistency_score * 0.08),
+            0.0,
+            1.0,
+        )
+    )
+    noise_synthetic_score = float(
+        np.clip(
+            (residual_noise_absence_score * 0.58)
+            + (residual_noise_inconsistency_score * 0.22)
+            + (oversmoothing_score * 0.12)
+            + (banding_score * 0.08),
+            0.0,
+            1.0,
+        )
+    )
     ai_artifact_risk = float(
         np.clip(
-            (oversmoothing_score * 0.18)
-            + (texture_repeat_score * 0.16)
-            + (clone_region_score * 0.12)
-            + (residual_noise_absence_score * 0.15)
-            + (banding_score * 0.08)
-            + (detail_inconsistency_score * 0.11)
-            + (text_distortion_risk * 0.12)
-            + (temporal_inconsistency_score * 0.08),
+            (frequency_ai_score * 0.34)
+            + (patch_ai_score * 0.26)
+            + (noise_synthetic_score * 0.22)
+            + (text_distortion_risk * 0.08)
+            + (temporal_inconsistency_score * 0.1),
+            0.0,
+            1.0,
+        )
+    )
+    visual_ai_artifact_risk = ai_artifact_risk
+    agreement_inputs = np.array(
+        [
+            frequency_ai_score,
+            patch_ai_score,
+            noise_synthetic_score,
+            visual_ai_artifact_risk,
+        ],
+        dtype=np.float32,
+    )
+    model_agreement = float(
+        np.clip(
+            (np.mean(agreement_inputs >= 0.5) * 0.72)
+            + ((1.0 - min(float(np.std(agreement_inputs)) / 0.22, 1.0)) * 0.28),
             0.0,
             1.0,
         )
@@ -445,6 +577,7 @@ def analyze_visual_artifacts(
         "analysis_status": "completed",
         "high_frequency_ratio": round(float(np.mean(sharpness_ratios)), 4),
         "oversmoothing_score": round(oversmoothing_score, 4),
+        "low_natural_microtexture_score": round(oversmoothing_score, 4),
         "autocorrelation_peak": round(float(np.mean(autocorrelation_peaks)), 4),
         "texture_repeat_score": round(texture_repeat_score, 4),
         "clone_region_score": round(clone_region_score, 4),
@@ -461,10 +594,22 @@ def analyze_visual_artifacts(
         "ocr_word_count": int(best_text_metrics["ocr_word_count"]),
         "ocr_average_confidence": round(float(best_text_metrics["ocr_average_confidence"]), 4),
         "ocr_preview": list(best_text_metrics.get("ocr_preview", [])),
+        "global_ai_score": round(ai_artifact_risk, 4),
+        "patch_ai_score": round(patch_ai_score, 4),
+        "frequency_ai_score": round(frequency_ai_score, 4),
+        "noise_synthetic_score": round(noise_synthetic_score, 4),
+        "model_agreement": round(model_agreement, 4),
         "ai_artifact_risk": round(ai_artifact_risk, 4),
+        "visual_ai_artifact_risk": round(visual_ai_artifact_risk, 4),
         "manipulation_visual_risk": round(manipulation_visual_risk, 4),
+        "computed_signals": computed_signals,
+        "analysis_stage": analysis_stage,
+        "expensive_checks_ran": should_run_expensive,
+        "face_skin_smoothness_score": None,
+        "face_geometry_hook": "unavailable",
+        "hand_geometry_hook": "unavailable",
         "summary": (
-            "Visual analysis measured oversmoothing, texture repetition, clone-like self-similarity, "
-            "noise realism, OCR text legibility, and temporal consistency."
+            "Visual analysis ran a cheap-first heuristic ensemble over texture, frequency, noise, "
+            "detail consistency, repetition, OCR text distortion, and temporal coherence."
         ),
     }

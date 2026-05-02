@@ -22,6 +22,7 @@ def serialize_session(aggregate: SessionAggregate) -> SessionResponse:
         verdict_label=aggregate.session.verdict_label,
         trust_score=aggregate.session.trust_score,
         summary=aggregate.session.summary,
+        report_json=aggregate.session.report_json,
         created_at=aggregate.session.created_at,
         updated_at=aggregate.session.updated_at,
         started_at=aggregate.session.started_at,

@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { NativeStackScreenProps } from "@react-navigation/native-stack";
 
 import { Card, MutedText, Screen, SectionTitle, ValueBadge } from "@forensic-trust/ui";
+import type { AnalysisReport, LayerResult } from "@forensic-trust/shared-types";
 
 import type { RootStackParamList } from "../navigation/AppNavigator";
 import { api } from "../lib/api";
@@ -38,22 +39,30 @@ export function AnalysisDetailScreen({ route }: Props) {
   const payload = resultsQuery.data;
   const statusPayload = statusQuery.data;
   const sessionView = payload?.session ?? statusPayload?.session;
+  const report = extractAiReport(payload?.layers, sessionView?.reportJson ?? null);
+  const aiScore = readNumber(report, "aiLikelihoodScore", "aiScore", "ai_likelihood_score", "ai_score");
+  const humanScore = readNumber(report, "humanOriginScore", "realScore", "humanScore", "human_origin_score", "real_score", "human_score");
+  const resultLabel = readString(report, "resultLabel", "result_label", "aiLikelihoodLabel", "ai_likelihood_label");
+  const aiReason = readString(report, "aiLikelihoodReason", "ai_likelihood_reason");
+  const confidenceLabel = readString(report, "confidenceLabel", "confidence_label");
 
   return (
     <Screen>
       <ScrollView contentContainerStyle={styles.scrollContent}>
         <Card>
-          <SectionTitle>Verdict</SectionTitle>
+          <SectionTitle>Result</SectionTitle>
           <Text style={styles.filename}>{sessionView?.mediaAsset.originalFilename ?? sessionId}</Text>
           <View style={styles.row}>
             <ValueBadge severity={severityForSession(sessionView?.status)}>{sessionView?.status ?? "loading"}</ValueBadge>
-            <Text style={styles.score}>
-              {sessionView?.trustScore === null || sessionView?.trustScore === undefined
-                ? "Calculating"
-                : `${sessionView.trustScore}/100`}
-            </Text>
+            <Text style={styles.score}>{resultLabel ?? "Calculating"}</Text>
           </View>
-          <Text style={styles.summary}>{sessionView?.summary ?? "Waiting for the first layer result."}</Text>
+          <Text style={styles.summary}>
+            {aiScore === null || humanScore === null
+              ? "Waiting for the AI likelihood result."
+              : `AI ${aiScore}/100 · Real/Human-Origin ${humanScore}/100`}
+          </Text>
+          <MutedText>{aiReason ?? sessionView?.summary ?? "Waiting for the first layer result."}</MutedText>
+          {confidenceLabel ? <MutedText>Confidence: {confidenceLabel}</MutedText> : null}
           <MutedText>Progress: {sessionView?.progressPercent ?? 0}%</MutedText>
         </Card>
 
@@ -127,6 +136,59 @@ export function AnalysisDetailScreen({ route }: Props) {
       </ScrollView>
     </Screen>
   );
+}
+
+function extractAiReport(
+  layers: LayerResult[] | undefined,
+  sessionReport: AnalysisReport | null
+): AnalysisReport | null {
+  if (sessionReport) {
+    return sessionReport;
+  }
+
+  const scoringLayer = layers?.find((layer) => layer.layerKey === "l6_scoring");
+  const reportCandidate = scoringLayer?.details?.report_json;
+  if (!reportCandidate || typeof reportCandidate !== "object") {
+    return null;
+  }
+
+  return reportCandidate as AnalysisReport;
+}
+
+function readNumber(
+  report: AnalysisReport | null,
+  ...keys: string[]
+): number | null {
+  if (!report) {
+    return null;
+  }
+
+  for (const key of keys) {
+    const value = report[key];
+    if (typeof value === "number") {
+      return value;
+    }
+  }
+
+  return null;
+}
+
+function readString(
+  report: AnalysisReport | null,
+  ...keys: string[]
+): string | null {
+  if (!report) {
+    return null;
+  }
+
+  for (const key of keys) {
+    const value = report[key];
+    if (typeof value === "string" && value.trim()) {
+      return value;
+    }
+  }
+
+  return null;
 }
 
 const severityForSession = (status?: string) => {

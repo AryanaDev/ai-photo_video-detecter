@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { NativeStackScreenProps } from "@react-navigation/native-stack";
 
 import { Card, MutedText, Screen, SectionTitle, ValueBadge } from "@forensic-trust/ui";
+import type { AnalysisReport } from "@forensic-trust/shared-types";
 
 import type { RootStackParamList } from "../navigation/AppNavigator";
 import { useAuth } from "../lib/auth";
@@ -42,22 +43,31 @@ export function HomeScreen({ navigation }: Props) {
       <Card>
         <SectionTitle>Recent Sessions</SectionTitle>
         {sessionsQuery.isLoading ? <MutedText>Loading recent analyses...</MutedText> : null}
-        {sessionsQuery.data?.slice(0, 3).map((item) => (
-          <Pressable
-            key={item.id}
-            style={styles.sessionCard}
-            onPress={() => navigation.navigate("AnalysisDetail", { sessionId: item.id })}
-          >
-            <Text style={styles.sessionTitle}>{item.mediaAsset.originalFilename}</Text>
-            <View style={styles.row}>
-              <ValueBadge severity={severityForStatus(item.status)}>{item.status}</ValueBadge>
-              <Text style={styles.scoreText}>
-                {item.trustScore === null ? "Pending" : `${item.trustScore}/100`}
-              </Text>
-            </View>
-            <MutedText>{item.summary ?? "No summary yet."}</MutedText>
-          </Pressable>
-        ))}
+        {sessionsQuery.data?.slice(0, 3).map((item) => {
+          const aiScore = readNumber(item.reportJson ?? null, "aiLikelihoodScore", "aiScore");
+          const humanScore = readNumber(item.reportJson ?? null, "humanOriginScore", "realScore", "humanScore");
+          const resultLabel = readString(item.reportJson ?? null, "resultLabel", "aiLikelihoodLabel");
+
+          return (
+            <Pressable
+              key={item.id}
+              style={styles.sessionCard}
+              onPress={() => navigation.navigate("AnalysisDetail", { sessionId: item.id })}
+            >
+              <Text style={styles.sessionTitle}>{item.mediaAsset.originalFilename}</Text>
+              <View style={styles.row}>
+                <ValueBadge severity={severityForStatus(item.status)}>{item.status}</ValueBadge>
+                <Text style={styles.scoreText}>{resultLabel ?? "Pending"}</Text>
+              </View>
+              <MutedText>
+                {aiScore === null || humanScore === null
+                  ? item.summary ?? "No summary yet."
+                  : `AI ${aiScore}/100 · Real/Human-Origin ${humanScore}/100`}
+              </MutedText>
+              {item.summary ? <MutedText>{item.summary}</MutedText> : null}
+            </Pressable>
+          );
+        })}
         {!sessionsQuery.data?.length && !sessionsQuery.isLoading ? (
           <MutedText>No analyses yet. Start with a photo or video upload.</MutedText>
         ) : null}
@@ -77,6 +87,36 @@ const severityForStatus = (status: string) => {
     default:
       return "default";
   }
+};
+
+const readNumber = (report: AnalysisReport | null, ...keys: string[]): number | null => {
+  if (!report) {
+    return null;
+  }
+
+  for (const key of keys) {
+    const value = report[key];
+    if (typeof value === "number") {
+      return value;
+    }
+  }
+
+  return null;
+};
+
+const readString = (report: AnalysisReport | null, ...keys: string[]): string | null => {
+  if (!report) {
+    return null;
+  }
+
+  for (const key of keys) {
+    const value = report[key];
+    if (typeof value === "string" && value.trim()) {
+      return value;
+    }
+  }
+
+  return null;
 };
 
 const styles = StyleSheet.create({

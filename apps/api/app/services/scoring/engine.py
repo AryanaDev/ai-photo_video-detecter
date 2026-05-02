@@ -10,12 +10,12 @@ from app.models.domain import (
     Severity,
     VerdictLabel,
 )
+from app.services.scoring.forensics_types import ProductVerdict
 from app.services.scoring.fusion import (
     build_layer_results,
     fuse_layer_results,
     structured_result_to_dict,
 )
-from app.services.scoring.forensics_types import ProductVerdict
 
 
 def _map_verdict(verdict: ProductVerdict) -> VerdictLabel:
@@ -79,7 +79,8 @@ class ScoringEngine:
         )
 
         summary = (
-            f"Verdict {structured.verdict.value} with trust {structured.final_trust_score}/100. "
+            f"{structured.result_label} with AI score {structured.ai_likelihood_score}/100 "
+            f"and real/human-origin score {structured.human_score}/100. "
             + " ".join(structured.top_reasons[:2])
         ).strip()
 

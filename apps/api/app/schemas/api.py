@@ -50,6 +50,7 @@ class SessionResponse(ApiModel):
     verdict_label: VerdictLabel | None
     trust_score: int | None
     summary: str | None
+    report_json: dict[str, Any] | None = None
     created_at: datetime
     updated_at: datetime
     started_at: datetime | None

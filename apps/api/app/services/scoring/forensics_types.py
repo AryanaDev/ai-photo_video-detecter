@@ -30,6 +30,28 @@ class ConfidenceLabel(str, Enum):
     HIGH = "high"
 
 
+class BinaryDecision(str, Enum):
+    AI = "ai"
+    REAL = "real"
+    UNCERTAIN = "uncertain"
+
+
+@dataclass(slots=True)
+class BinaryDecisionResult:
+    binary_decision: BinaryDecision
+    binary_confidence: int
+    binary_reason: str
+
+
+@dataclass(slots=True)
+class AILikelihoodResult:
+    ai_likelihood_score: int
+    human_score: int
+    result_label: str
+    ai_likelihood_label: str
+    ai_likelihood_reason: str
+
+
 @dataclass(slots=True)
 class MetadataLayerResult:
     available: bool
@@ -78,8 +100,15 @@ class VisualArtifactsLayerResult:
     diffusion_like_texture_score: float = 0.0
     unnatural_lighting_hint: float = 0.0
     synthetic_artifact_score: float = 0.0
+    visual_ai_artifact_risk: float = 0.0
+    global_ai_score: float = 0.0
+    patch_ai_score: float = 0.0
+    frequency_ai_score: float = 0.0
+    noise_synthetic_score: float = 0.0
+    model_agreement: float = 0.0
     manipulation_visual_risk: float = 0.0
     temporal_inconsistency_score: float = 0.0
+    computed_signals: list[str] = field(default_factory=list)
 
 
 @dataclass(slots=True)
@@ -90,14 +119,19 @@ class CameraPhysicsLayerResult:
     natural_sensor_noise_score: float = 0.0
     weak_sensor_noise_score: float = 0.0
     jpeg_quantization_hint: float = 0.0
+    jpeg_quantization_score: float = 0.0
+    camera_compression_fingerprint_score: float = 0.0
     compression_pattern_score: float = 0.0
     demosaicing_hint_score: float = 0.0
+    direct_camera_origin_proof_score: float = 0.0
+    weak_sensor_origin: bool = False
     screen_grid_score: float = 0.0
     moire_score: float = 0.0
     periodicity_score: float = 0.0
     refresh_banding_score: float = 0.0
     glare_recapture_score: float = 0.0
     screen_recapture_score: float = 0.0
+    screen_replay_risk: float = 0.0
 
 
 @dataclass(slots=True)
@@ -163,11 +197,19 @@ class StructuredForensicResult:
     manipulation_probability: float
     screen_recapture_probability: float
     provenance_confidence: float
+    ai_likelihood_score: int
+    human_score: int
+    result_label: str
+    ai_likelihood_label: str
+    ai_likelihood_reason: str
     final_trust_score: int
     verdict: ProductVerdict
     internal_verdict: InternalVerdict
     confidence: float
     confidence_label: ConfidenceLabel
+    binary_decision: BinaryDecision
+    binary_confidence: int
+    binary_reason: str
     top_reasons: list[str]
     warnings: list[str]
     contradictions: list[str]

@@ -11,6 +11,11 @@ from app.models.domain import (
     Severity,
 )
 from app.services.media.probe import probe_media
+from app.services.pipeline.cache import (
+    get_cached_layer_result,
+    make_layer_cache_key,
+    store_cached_layer_result,
+)
 from app.services.pipeline.types import PipelineContext
 
 GENERATOR_TAGS = {
@@ -115,6 +120,18 @@ def _metadata_score(
 
 
 def run_metadata_layer(context: PipelineContext) -> LayerExecutionResult:
+    model_version = context.session.session.model_version or "unversioned"
+    cache_key = make_layer_cache_key(
+        layer_name=LayerKey.L1_METADATA.value,
+        sha256=context.validation.sha256,
+        model_version=model_version,
+    )
+    cached = get_cached_layer_result(cache_key)
+    if cached is not None:
+        context.shared["metadata_probe"] = cached.details
+        context.shared["metadata_details"] = cached.details
+        return cached
+
     metadata = probe_media(context.local_media_path, context.validation.media_kind)
     context.shared["metadata_probe"] = metadata
 
@@ -151,6 +168,27 @@ def run_metadata_layer(context: PipelineContext) -> LayerExecutionResult:
     social_recompression_tags = _detect_keywords(combined_text, SOCIAL_TAGS)
     camera_field_count = sum(1 for key in CAMERA_FIELDS if exif.get(key))
     exif_present = bool(exif)
+    software_category = "unknown"
+    if generator_tags:
+        software_category = "generative"
+    elif editor_tags:
+        software_category = "editor"
+    elif social_recompression_tags:
+        software_category = "social_export"
+    elif software_tag:
+        software_category = "camera_or_generic"
+    metadata_field_count = sum(
+        1
+        for value in (
+            camera_make,
+            camera_model,
+            lens_info,
+            timestamp,
+            orientation,
+            software_tag,
+        )
+        if value
+    ) + (1 if gps_present else 0)
 
     metadata_authenticity_score, metadata_manipulation_risk, stripped_metadata_risk = _metadata_score(
         exif_present=exif_present,
@@ -219,7 +257,7 @@ def run_metadata_layer(context: PipelineContext) -> LayerExecutionResult:
         "and provenance-adjacent markers."
     )
 
-    return LayerExecutionResult(
+    result = LayerExecutionResult(
         layer_key=LayerKey.L1_METADATA,
         status=status,
         summary=summary,
@@ -265,9 +303,15 @@ def run_metadata_layer(context: PipelineContext) -> LayerExecutionResult:
             "generator_tags": generator_tags,
             "editor_tags": editor_tags,
             "social_recompression_tags": social_recompression_tags,
+            "edit_software_category": software_category,
+            "metadata_field_count": metadata_field_count,
             "camera_signature_strength": round(metadata_authenticity_score, 4),
             "metadata_authenticity_score": round(metadata_authenticity_score, 4),
             "metadata_manipulation_risk": round(metadata_manipulation_risk, 4),
             "stripped_metadata_risk": round(stripped_metadata_risk, 4),
         },
     )
+    context.shared["metadata_probe"] = result.details
+    context.shared["metadata_details"] = result.details
+    store_cached_layer_result(cache_key, result)
+    return result

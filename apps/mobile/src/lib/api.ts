@@ -1,4 +1,5 @@
 import type {
+  AnalysisReport,
   AnalysisResultsResponse,
   AnalysisSession,
   ContradictionItem,
@@ -112,6 +113,31 @@ const mapMediaAsset = (raw: Record<string, any>) => ({
   extension: raw.extension ?? null,
 });
 
+const mapReportJson = (raw: Record<string, any> | null | undefined): AnalysisReport | null => {
+  if (!raw) {
+    return null;
+  }
+
+  return {
+    ...raw,
+    aiScore: raw.ai_score ?? raw.ai_likelihood_score ?? null,
+    aiLikelihoodScore: raw.ai_likelihood_score ?? raw.ai_score ?? null,
+    humanScore: raw.human_score ?? null,
+    realScore: raw.real_score ?? raw.human_origin_score ?? raw.human_score ?? null,
+    humanOriginScore: raw.human_origin_score ?? raw.real_score ?? raw.human_score ?? null,
+    resultLabel: raw.result_label ?? null,
+    aiLikelihoodLabel: raw.ai_likelihood_label ?? null,
+    aiLikelihoodReason: raw.ai_likelihood_reason ?? null,
+    finalTrustScore: raw.final_trust_score ?? null,
+    verdict: raw.verdict ?? null,
+    internalVerdict: raw.internal_verdict ?? null,
+    confidenceLabel: raw.confidence_label ?? null,
+    binaryDecision: raw.binary_decision ?? null,
+    binaryConfidence: raw.binary_confidence ?? null,
+    binaryReason: raw.binary_reason ?? null,
+  };
+};
+
 const mapSession = (raw: RawSession): AnalysisSession => ({
   id: raw.id,
   userId: raw.user_id,
@@ -119,6 +145,7 @@ const mapSession = (raw: RawSession): AnalysisSession => ({
   verdictLabel: raw.verdict_label ?? null,
   trustScore: raw.trust_score ?? null,
   summary: raw.summary ?? null,
+  reportJson: mapReportJson(raw.report_json as Record<string, any> | null | undefined),
   createdAt: raw.created_at,
   updatedAt: raw.updated_at,
   startedAt: raw.started_at ?? null,

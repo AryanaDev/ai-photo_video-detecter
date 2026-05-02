@@ -37,6 +37,10 @@ def test_photoshop_tag_returns_manipulated_not_ai() -> None:
     )
 
     assert result.verdict.value == "manipulated"
+    assert result.binary_decision.value == "uncertain"
+    assert result.binary_decision.value != "ai"
+    assert result.ai_likelihood_score < 50
+    assert result.result_label == "Real / Human-Origin"
 
 
 def test_capcut_tag_returns_manipulated_not_ai() -> None:
@@ -52,6 +56,26 @@ def test_capcut_tag_returns_manipulated_not_ai() -> None:
     )
 
     assert result.verdict.value == "manipulated"
+    assert result.binary_decision.value == "uncertain"
+    assert result.binary_decision.value != "ai"
+    assert result.ai_likelihood_score < 50
+    assert result.result_label == "Real / Human-Origin"
+
+
+def test_lightroom_tag_returns_manipulated_not_ai() -> None:
+    result = _fuse(
+        _layer(LayerKey.L1_METADATA, details={"editor_tags": ["Lightroom"], "metadata_authenticity_score": 0.44}),
+        _layer(LayerKey.L2_VISUAL, details={"synthetic_artifact_score": 0.24, "manipulation_visual_risk": 0.52}),
+        _layer(LayerKey.L3_PHYSICS, details={"natural_sensor_noise_score": 0.46}),
+        _layer(LayerKey.L4_PROVENANCE, details={"manifest_status": "not_present"}),
+        _layer(LayerKey.L5_AUDIO, status=LayerStatus.NOT_APPLICABLE, details={"status": "not_applicable"}),
+    )
+
+    assert result.verdict.value == "manipulated"
+    assert result.verdict.value != "likely_ai"
+    assert result.binary_decision.value == "uncertain"
+    assert result.ai_likelihood_score < 50
+    assert result.result_label == "Real / Human-Origin"
 
 
 def test_social_recompression_lowers_confidence_only() -> None:
@@ -90,6 +114,9 @@ def test_social_recompression_lowers_confidence_only() -> None:
     assert base.verdict.value == "likely_real"
     assert recompressed.verdict.value == "likely_real"
     assert recompressed.confidence < base.confidence
+    assert base.ai_likelihood_score < 50
+    assert recompressed.ai_likelihood_score < 50
+    assert recompressed.result_label == "Real / Human-Origin"
 
 
 def test_strong_real_camera_metadata_and_sensor_noise_returns_high_trust() -> None:
@@ -111,6 +138,11 @@ def test_strong_real_camera_metadata_and_sensor_noise_returns_high_trust() -> No
 
     assert result.verdict.value == "likely_real"
     assert result.final_trust_score > 70
+    assert result.binary_decision.value == "real"
+    assert result.binary_confidence >= 90
+    assert result.ai_likelihood_score <= 10
+    assert result.human_score == 100 - result.ai_likelihood_score
+    assert result.result_label == "Real / Human-Origin"
 
 
 def test_strong_ai_evidence_does_not_get_stuck_in_mid_range() -> None:
@@ -130,6 +162,77 @@ def test_strong_ai_evidence_does_not_get_stuck_in_mid_range() -> None:
 
     assert result.verdict.value == "likely_ai"
     assert result.final_trust_score < 40
+    assert result.binary_decision.value == "ai"
+    assert result.binary_confidence >= 90
+    assert result.ai_likelihood_score >= 90
+    assert result.human_score == 100 - result.ai_likelihood_score
+    assert result.result_label == "AI"
+
+
+def test_manipulated_media_with_strong_ai_visuals_can_cross_ai_like_threshold() -> None:
+    result = _fuse(
+        _layer(
+            LayerKey.L1_METADATA,
+            details={"editor_tags": ["Photoshop"], "metadata_authenticity_score": 0.22},
+        ),
+        _layer(
+            LayerKey.L2_VISUAL,
+            details={"synthetic_artifact_score": 0.72, "manipulation_visual_risk": 0.78},
+        ),
+        _layer(
+            LayerKey.L3_PHYSICS,
+            details={"weak_sensor_noise_score": 0.64, "screen_recapture_risk": 0.12},
+        ),
+        _layer(LayerKey.L4_PROVENANCE, details={"manifest_status": "not_present"}),
+        _layer(LayerKey.L5_AUDIO, status=LayerStatus.NOT_APPLICABLE, details={"status": "not_applicable"}),
+    )
+
+    assert result.verdict.value in {"manipulated", "suspicious", "likely_ai"}
+    assert result.ai_likelihood_score >= 50
+    assert result.result_label == "AI-like / Suspicious"
+    assert result.ai_likelihood_label == "AI-like / Suspicious"
+
+
+def test_real_human_camera_photo_stays_real_when_origin_proof_is_strong() -> None:
+    result = _fuse(
+        _layer(
+            LayerKey.L1_METADATA,
+            details={
+                "exif_present": True,
+                "camera_make": "Canon",
+                "camera_model": "R6",
+                "metadata_authenticity_score": 0.92,
+            },
+        ),
+        _layer(
+            LayerKey.L2_VISUAL,
+            details={
+                "synthetic_artifact_score": 0.08,
+                "visual_ai_artifact_risk": 0.09,
+                "global_ai_score": 0.09,
+                "model_agreement": 0.18,
+            },
+        ),
+        _layer(
+            LayerKey.L3_PHYSICS,
+            details={
+                "natural_sensor_noise_score": 0.86,
+                "camera_compression_fingerprint_score": 0.82,
+                "jpeg_quantization_score": 0.8,
+                "demosaicing_hint_score": 0.79,
+                "direct_camera_origin_proof_score": 0.88,
+                "screen_replay_risk": 0.08,
+            },
+        ),
+        _layer(
+            LayerKey.L4_PROVENANCE,
+            details={"manifest_status": "verified", "declared_camera_origin": True},
+        ),
+        _layer(LayerKey.L5_AUDIO, status=LayerStatus.NOT_APPLICABLE, details={"status": "not_applicable"}),
+    )
+
+    assert result.ai_likelihood_score <= 20
+    assert result.result_label == "Real / Human-Origin"
 
 
 def test_unavailable_tools_do_not_fake_results() -> None:
@@ -168,3 +271,4 @@ def test_unavailable_tools_do_not_fake_results() -> None:
 
     assert result.verdict.value in {"inconclusive", "suspicious"}
     assert result.confidence < 0.75
+    assert result.binary_decision.value == "uncertain"

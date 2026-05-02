@@ -33,6 +33,25 @@ export type VerdictLabel =
   | "suspicious"
   | "inconclusive";
 
+export interface AnalysisReport {
+  aiScore?: number | null;
+  aiLikelihoodScore?: number | null;
+  humanScore?: number | null;
+  realScore?: number | null;
+  humanOriginScore?: number | null;
+  resultLabel?: string | null;
+  aiLikelihoodLabel?: string | null;
+  aiLikelihoodReason?: string | null;
+  finalTrustScore?: number | null;
+  verdict?: string | null;
+  internalVerdict?: string | null;
+  confidenceLabel?: string | null;
+  binaryDecision?: "ai" | "real" | "uncertain" | null;
+  binaryConfidence?: number | null;
+  binaryReason?: string | null;
+  [key: string]: unknown;
+}
+
 export interface EvidenceItem {
   id: string;
   layerKey: LayerKey;
@@ -97,6 +116,7 @@ export interface AnalysisSession {
   verdictLabel: VerdictLabel | null;
   trustScore: number | null;
   summary: string | null;
+  reportJson?: AnalysisReport | null;
   createdAt: string;
   updatedAt: string;
   startedAt?: string | null;

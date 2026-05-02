@@ -28,7 +28,7 @@ async def test_cached_final_report_returns_immediately(
         sha256="cached-sha",
         extension="jpg",
     )
-    pending = await repository.create_pending_report(user, media_asset.id, "forensics-v3")
+    pending = await repository.create_pending_report(user, media_asset.id, "forensics-v4")
     await repository.update_session_state(
         pending.session.id,
         status=SessionStatus.COMPLETED.value,
@@ -37,7 +37,18 @@ async def test_cached_final_report_returns_immediately(
         trust_score=88,
         summary="cached",
         completed=True,
-        report_json={"verdict": "likely_real", "final_trust_score": 88},
+        report_json={
+            "verdict": "likely_real",
+            "final_trust_score": 88,
+            "ai_likelihood_score": 7,
+            "human_score": 93,
+            "real_score": 93,
+            "human_origin_score": 93,
+            "result_label": "Real / Human-Origin",
+            "ai_likelihood_label": "Human / Real",
+            "ai_likelihood_reason": "Strong camera provenance and sensor evidence support a real capture.",
+            "confidence_label": "High",
+        },
     )
     before_count = len(repository.sessions)
 
@@ -51,6 +62,9 @@ async def test_cached_final_report_returns_immediately(
     payload = response.json()
     assert payload["cached"] is True
     assert payload["result"]["verdict"] == "likely_real"
+    assert payload["result"]["ai_likelihood_score"] == 7
+    assert payload["result"]["human_score"] == 93
+    assert payload["result"]["result_label"] == "Real / Human-Origin"
     assert len(repository.sessions) == before_count
 
 
@@ -75,7 +89,7 @@ async def test_in_flight_report_returns_without_duplicate_analysis(
         sha256="inflight-sha",
         extension="jpg",
     )
-    pending = await repository.create_pending_report(user, media_asset.id, "forensics-v3")
+    pending = await repository.create_pending_report(user, media_asset.id, "forensics-v4")
     before_count = len(repository.sessions)
 
     response = await async_client.post(
@@ -155,6 +169,26 @@ async def test_final_analysis_stores_report_json(
     session_id = payload["session"]["id"]
     stored_session = repository.sessions[session_id]
     assert stored_session["report_json"] is not None
+    assert isinstance(stored_session["report_json"]["ai_likelihood_score"], int)
+    assert isinstance(stored_session["report_json"]["human_score"], int)
+    assert stored_session["report_json"]["result_label"] in {
+        "AI",
+        "AI-like / Suspicious",
+        "Real / Human-Origin",
+    }
+    assert stored_session["report_json"]["confidence_label"] in {"Low", "Medium", "High"}
+    assert stored_session["report_json"]["ai_likelihood_label"]
+    assert stored_session["report_json"]["ai_likelihood_reason"]
+    assert (
+        stored_session["report_json"]["ai_likelihood_score"]
+        + stored_session["report_json"]["human_score"]
+        == 100
+    )
+    assert "performance" in stored_session["report_json"]
+    assert stored_session["report_json"]["performance"]["slowest_layer"]
+    assert stored_session["report_json"]["binary_decision"] in {"ai", "real", "uncertain"}
+    assert isinstance(stored_session["report_json"]["binary_confidence"], int)
+    assert stored_session["report_json"]["binary_reason"]
 
 
 @pytest.mark.asyncio

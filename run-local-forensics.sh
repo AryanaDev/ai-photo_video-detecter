@@ -57,7 +57,7 @@ fi
 
 echo
 echo "== Env check =="
-export FORENSICS_MODEL_VERSION="${FORENSICS_MODEL_VERSION:-forensics-v3}"
+export FORENSICS_MODEL_VERSION="${FORENSICS_MODEL_VERSION:-forensics-v4}"
 
 missing_env=0
 for v in \

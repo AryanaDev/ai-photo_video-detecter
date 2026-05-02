@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from time import perf_counter
 from uuid import uuid4
 
 from fastapi import HTTPException
@@ -100,12 +101,14 @@ class AnalysisOrchestrator:
             )
             layer_results: list[LayerExecutionResult] = []
             layer_plan = [
-                ("l1_metadata", 25, run_metadata_layer),
-                ("l2_visual", 45, run_visual_layer),
-                ("l3_physics", 62, run_physics_layer),
-                ("l4_provenance", 76, run_provenance_layer),
+                ("l1_metadata", 22, run_metadata_layer),
+                ("l4_provenance", 34, run_provenance_layer),
+                ("l2_visual", 54, run_visual_layer),
+                ("l3_physics", 72, run_physics_layer),
                 ("l5_audio", 88, run_audio_layer),
             ]
+            layer_runtime_ms: dict[str, int] = {}
+            cached_layers: list[str] = []
 
             for stage_name, progress, runner in layer_plan:
                 await self.repository.add_timeline_event(
@@ -115,7 +118,17 @@ class AnalysisOrchestrator:
                     f"Executing {stage_name}.",
                     max(progress - 10, 10),
                 )
+                started_at = perf_counter()
                 result = await self._run_layer(runner, context, LayerKey(stage_name))
+                runtime_ms = int(round((perf_counter() - started_at) * 1000))
+                result.details = {
+                    **result.details,
+                    "runtime_ms": runtime_ms,
+                    "cache_hit": bool(result.details.get("cache_hit")),
+                }
+                layer_runtime_ms[result.layer_key.value] = runtime_ms
+                if result.details["cache_hit"]:
+                    cached_layers.append(result.layer_key.value)
                 layer_results.append(result)
                 await self.repository.save_layer_result(session_id, result)
                 await self.repository.replace_evidence_items(
@@ -132,7 +145,36 @@ class AnalysisOrchestrator:
                     progress,
                 )
 
+            scoring_started_at = perf_counter()
             scoring_layer = run_scoring_layer(self.scoring_engine, layer_results)
+            scoring_runtime_ms = int(round((perf_counter() - scoring_started_at) * 1000))
+            scoring_layer.details = {
+                **scoring_layer.details,
+                "runtime_ms": scoring_runtime_ms,
+                "cache_hit": False,
+            }
+            layer_runtime_ms[LayerKey.L6_SCORING.value] = scoring_runtime_ms
+            report_json = scoring_layer.details.get("report_json")
+            if isinstance(report_json, dict):
+                slowest_layer = max(layer_runtime_ms.items(), key=lambda item: item[1], default=(None, 0))[0]
+                report_json["performance"] = {
+                    "layer_runtime_ms": layer_runtime_ms,
+                    "slowest_layer": slowest_layer,
+                    "cached_layers": cached_layers,
+                    "layer_order": [item[0] for item in layer_plan] + [LayerKey.L6_SCORING.value],
+                    "safe_next_optimizations": [
+                        "Move heavy visual OCR/text checks into a background worker.",
+                        "Promote frequency/noise heuristics into vectorized Python/NumPy kernels.",
+                        "Cache decoded video frame samples across temporal and physics layers.",
+                    ],
+                    "python_worker_candidates": [
+                        "visual_ensemble",
+                        "frequency_noise_detector",
+                        "video_temporal_hooks",
+                    ],
+                    "forensic_source": "original_media_asset",
+                }
+                scoring_layer.details["report_json"] = report_json
             await self.repository.save_layer_result(session_id, scoring_layer)
             contradiction_records = self._build_contradiction_records(
                 session_id,
